@@ -59,6 +59,8 @@
     # by deploy's rev grammar, unfetchable until the first `pinnix deploy`
     # syncs the blessed rev in. locked's flake is input-free.
     locked.url = "git+file:///Users/jooize/Projects/locked?ref=refs/heads/main&rev=0000000000000000000000000000000000000000";
+    # What this Mac serves (localhosts); input-free, same placeholder.
+    localhosts.url = "git+file:///Users/jooize/Projects/localhosts?ref=refs/heads/main&rev=0000000000000000000000000000000000000000";
     # The all-zero rev is a deliberate placeholder, not a pin. It matches the
     # rev grammar deploy scans for, so the input is recognized and synced from
     # the root-owned pin before anything evaluates; and it can never be
