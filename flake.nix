@@ -40,6 +40,7 @@
           ./modules/one-password.nix
           ./modules/ghostty.nix
           ./modules/weechat.nix
+          ./modules/container.nix
           ./modules/command-restore.nix
           inputs.sudowhat.darwinModules.default
           inputs.claude-hardening.darwinModules.claude
