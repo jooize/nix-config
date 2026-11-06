@@ -41,6 +41,7 @@
           ./modules/ghostty.nix
           ./modules/weechat.nix
           ./modules/container.nix
+          ./modules/localhosts.nix
           ./modules/command-restore.nix
           inputs.sudowhat.darwinModules.default
           inputs.claude-hardening.darwinModules.claude
@@ -49,6 +50,7 @@
           inputs.pinned.darwinModules.default
           inputs.pinnix.darwinModules.default
           inputs.locked.darwinModules.default
+          inputs.localhosts.darwinModules.default
           ({ config, ... }: {
             claude.user = "jooize";
             # The pin lives beside the ROOT-OWNED anchor, not in this repo:
