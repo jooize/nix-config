@@ -71,9 +71,12 @@
 # `claude --model haiku`.
 # The note already leaves out -r/--resume/--session-id and their argument,
 # quoted or not, so `claude --resume "fable designs"` is noted as `claude`.
-# A prompt stays on the line (telling one from an option's value needs
-# claude's option table), so `claude hello` comes back sending hello again;
-# the line shown before it starts says so when that is sure.
+# A prompt is left out too, quoted or not: Claude sends it as soon as it
+# starts, and a resume must not send it again. Which words are a prompt
+# depends on which options take a value, so only sure places count (see
+# drop_prompt_words); a quoted word anywhere else leaves the line unnoted.
+# `claude 'fix the build'` is noted as `claude`, `claude --model haiku
+# 'fix it'` as `claude --model haiku`.
 
 set -uo pipefail
 
@@ -268,30 +271,63 @@ claude_words() {
     esac
     approve_words+=("$w")
   done
+  # A note written before prompts were left out may still hold one.
+  tok=("${approve_words[@]:1}") tokq=()
+  drop_prompt_words
+  approve_words=("${approve_words[0]}" ${kept[@]+"${kept[@]}"})
   run_words=("${approve_words[@]}" --resume "$sid")
 }
 
-# The word a restored claude line sends again as its prompt, into
-# prompt_word, or empty. Claude sends its first positional word as the prompt
-# and ignores any after it (measured, 2.1.296), but which words are positional
-# depends on which options take a value. Two cases are sure without that
-# table: a plain word right after `claude`, `--` or an option written with =,
-# none of which takes the next word; and a plain word right after another
-# plain word, since an option takes one value. A plain word after a bare
-# option (`--model haiku`, `--verbose hi`) is not flagged. An option with
-# several values (--add-dir a b) and a subcommand (`claude doctor`) are
-# flagged although no prompt is sent.
-claude_prompt_word() {
-  local w free=1
-  prompt_word=''
-  for w in "${approve_words[@]:1}"; do
-    if [[ "$w" != -* ]]; then
-      (( free )) && { prompt_word=$w; return 0; }
-      free=1
-    elif [[ "$w" == -- || "$w" == -*=* ]]; then
-      free=1
+# Split a claude line into tok, marking each word that came in quotes in
+# tokq (1). A word is a plain word, a single-quoted string without ' or \, or
+# a double-quoted one without ", $, ` or \: fish and zsh read each of these
+# the same way, with no expansion. Fails on anything else, so the line is
+# not noted.
+tokenize() {
+  local s=$1
+  local plain_re='^ *([A-Za-z0-9_./=:,@+%-]+)( +|$)'
+  local sq_re="^ *'([^'\\\\]*)'( +|\$)"
+  local dq_re='^ *"([^"$`\\]*)"( +|$)'
+  tok=() tokq=()
+  while [[ -n "${s// /}" ]]; do
+    if [[ "$s" =~ $plain_re ]]; then
+      tok+=("${BASH_REMATCH[1]}"); tokq+=(0)
+    elif [[ "$s" =~ $sq_re || "$s" =~ $dq_re ]]; then
+      tok+=("${BASH_REMATCH[1]}"); tokq+=(1)
     else
-      free=0
+      return 1
+    fi
+    s=${s:${#BASH_REMATCH[0]}}
+  done
+}
+
+# Leave out the words of tok that are surely a prompt, into kept. Claude
+# sends its first positional word as the prompt as soon as it starts and
+# ignores any after it (measured, 2.1.296); which words are positional
+# depends on which options take a value, but some places are sure without
+# claude's option table: right after `claude` or an option written with =,
+# neither of which takes the next word; right after another positional word,
+# since an option takes one value; and everything after `--`. A word right
+# after a bare option (`--model haiku`) is its value and stays. Costs of
+# not knowing the table: an option with several values (--add-dir a b) loses
+# its later values, and a subcommand (`claude doctor`) is left out too, so
+# the line resumes the tab's session instead. A word marked in tokq came in
+# quotes, so it is never an option, whatever it starts with.
+drop_prompt_words() {
+  local i w free=1
+  kept=()
+  for (( i = 0; i < ${#tok[@]}; i++ )); do
+    w=${tok[i]}
+    if [[ "${tokq[i]:-0}" == 0 && "$w" == -- ]]; then
+      return 0
+    elif [[ "${tokq[i]:-0}" == 0 && "$w" == -* ]]; then
+      kept+=("$w")
+      if [[ "$w" == -*=* ]]; then free=1; else free=0; fi
+    elif (( free )); then
+      continue
+    else
+      kept+=("$w")
+      free=1
     fi
   done
 }
@@ -329,17 +365,6 @@ show_command() {
   printf '%s\n' "$line" >&2
 }
 
-# The warning a claude line that resends a prompt gets, the prompt last.
-# Printed above the command line: a question right under its line says
-# "the line above", so nothing but the gate's blank line stands between.
-show_warning() {
-  [[ "${words[0]##*/}" == claude ]] || return 0
-  claude_prompt_word
-  [[ -z "$prompt_word" ]] \
-    || printf '%sthe command sends this prompt to the session again: %s%s\n' \
-         "$C_ATTN" "$prompt_word" "$C_OFF" >&2
-}
-
 # Tell Ghostty which folder this surface is in (OSC 7, the shape Ghostty's
 # own shell integration sends: file://<host><path>, the path URL-escaped).
 # The integration first reports at the first prompt, and a command started at
@@ -373,8 +398,10 @@ start() {
 
 # --- subcommands -------------------------------------------------------------
 
-# A line that is not one line of plain words is simply not noted: the shell
-# hooks send every `claude` line, quoted prompts included.
+# A line that is not one line of plain words is simply not noted. The shell
+# hooks send every `claude` line, quoted prompts included: its session flags
+# and its prompt are left out (the Claude rule), and what is left must be
+# plain words.
 note() {
   need_surface
   (( $# == 1 )) || fail "note takes the command line as one argument"
@@ -386,7 +413,12 @@ note() {
     while [[ "$line" =~ $session_arg_re ]]; do
       line=${line/"${BASH_REMATCH[0]}"/ }
     done
-    read -r -a words <<<"$line"
+    tokenize "$line" || return 0
+    (( ${#tok[@]} > 0 && tokq[0] == 0 )) || return 0
+    name=${tok[0]}
+    tok=("${tok[@]:1}") tokq=("${tokq[@]:1}")
+    drop_prompt_words
+    words=("$name" ${kept[@]+"${kept[@]}"})
   fi
   plain_words "${words[@]}" || return 0
   name=${words[0]##*/}
@@ -494,7 +526,6 @@ start_by_hand() {
   read_note || fail "no command noted for this tab or split"
   in_noted_folder || fail "it ran in another folder (cd there, then run command-restore): $(tilde "$cwd")"
   prepare || fail "$why"
-  show_warning
   show_command
   start
 }
@@ -520,11 +551,10 @@ row() { # <label> <value>
 }
 
 # What the question decides about, in the order the question block reads:
-# the folder (which an approval would cover too) on its row, the warning
-# about the line, then the command line itself, the question's own row.
+# the folder (which an approval would cover too) on its row, then the
+# command line itself, the question's own row.
 ask_rows() {
   row folder "$(tilde "$cwd")"
-  show_warning
   printf '\n' >&2
   show_command
 }
@@ -545,7 +575,7 @@ restore() {
   # rows: the command ends the first sentence, and the suggestion's cd line
   # names the folder it ran in.
   if ! in_noted_folder; then
-    printf '%sThis tab was running a command when Ghostty closed: %s%s\n' "$C_DIM" "$name" "$C_OFF" >&2
+    printf '%sThis tab was running a command when it closed: %s%s\n' "$C_DIM" "$name" "$C_OFF" >&2
     printf '%sIt starts only in the folder it ran in. To start it there:%s\n\n' "$C_DIM" "$C_OFF" >&2
     printf '  %scd%s %s\n  %scommand-restore%s\n\n' "$C_KEY" "$C_OFF" \
       "$(LC_ALL=C tr -d '[:cntrl:]' <<<"$cwd")" "$C_KEY" "$C_OFF" >&2
@@ -554,7 +584,7 @@ restore() {
   # It cannot start: no rows, the reason on its own line, its value last.
   if ! prepare; then
     rm -f -- "$record"
-    printf '%sThis tab was running a command when Ghostty closed. It does not start:%s\n' \
+    printf '%sThis tab was running a command when it closed. It does not start:%s\n' \
       "$C_DIM" "$C_OFF" >&2
     printf '%s%s%s\n' "$C_DIM" "$why" "$C_OFF" >&2
     exit 0
@@ -562,7 +592,7 @@ restore() {
 
   # The approval answered: the rows stand as the record of what starts.
   if is_approved && root_owned_path "$path"; then
-    printf '%sThis tab was running a command when Ghostty closed. Starting it again.%s\n' \
+    printf '%sThis tab was running a command when it closed. Starting it again.%s\n' \
       "$C_DIM" "$C_OFF" >&2
     ask_rows
     printf '\n' >&2
@@ -572,7 +602,7 @@ restore() {
   # The question names the command line with a noun ("the line above") and
   # holds no value: the line is its row, right above it but for the gate's
   # blank line, and the folder it runs in stands above the line.
-  printf '%sThis tab was running a command when Ghostty closed.%s\n' "$C_DIM" "$C_OFF" >&2
+  printf '%sThis tab was running a command when it closed.%s\n' "$C_DIM" "$C_OFF" >&2
   ask_rows
   local gate
   printf -v gate '%srun the line above? [%sy%s%s/%sN%s%s]%s%s · %se%s%s edit · %sa%s%s always%s ' \
@@ -612,8 +642,8 @@ restore() {
         # say where the session comes from instead.
         local resumes=''
         [[ "$name" == claude ]] && resumes=", resuming the tab's own session"
-        printf 'An approval starts this command in this folder without asking after a\n' >&2
-        printf 'Ghostty quit%s. sudo asks next, then adds the approval to the file.\n' "$resumes" >&2
+        printf 'An approval starts this command in this folder without asking when the\n' >&2
+        printf 'tab comes back%s. sudo asks next, then adds the approval to the file.\n' "$resumes" >&2
         row file "$approved_file"
         if sudo -- "$0" approve "$cwd" "${approve_words[@]}"; then
           start restore

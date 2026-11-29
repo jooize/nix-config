@@ -20,8 +20,8 @@ let
   word = "[A-Za-z0-9_./=:,@+%-]+";
   lineRe = "^${word}( +${word})*$";
   # A claude line goes to `note` whole, quotes and all: note drops its
-  # session flags and their argument (`--resume "fable designs"`) and then
-  # applies the same plain-word rule.
+  # session flags and their argument (`--resume "fable designs"`) and its
+  # prompt (`'fix the build'`), and then applies the same plain-word rule.
   claudeRe = "^([^ ]*/)?claude( |$)";
 in
 {
