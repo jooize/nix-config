@@ -367,10 +367,11 @@ show_command() {
 
 # Tell Ghostty which folder this surface is in (OSC 7, the shape Ghostty's
 # own shell integration sends: file://<host><path>, the path URL-escaped).
-# The integration first reports at the first prompt, and a command started at
-# shell start runs before any prompt; without this Ghostty saves no folder for
-# the surface, and the next restore opens it in the default folder, where the
-# note no longer starts.
+# The integration first reports at the first prompt, and restore runs before
+# any prompt: a command it starts, or a question left unanswered when Ghostty
+# quits, would leave Ghostty with no folder to save for the surface, and the
+# next restore would open it in the default folder, where the note no longer
+# starts. So restore reports first, before it starts or asks anything.
 report_folder() {
   local LC_ALL=C s=$PWD out='' c i
   for (( i = 0; i < ${#s}; i++ )); do
@@ -389,7 +390,6 @@ report_folder() {
 # the startup reads only this tool's own codes (2 declined, 3 edit).
 start() {
   local rc=0
-  [[ "${1:-}" == restore ]] && report_folder
   "$path" "${run_words[@]:1}" || rc=$?
   have_terminal && rm -f -- "$record"
   [[ "${1:-}" == restore ]] && exit 0
@@ -569,6 +569,7 @@ restore() {
     exit 0
   fi
   [[ -t 0 && -t 2 ]] || exit 0              # off-tty there is nobody to ask
+  report_folder
   local name=${words[0]##*/}
 
   # Elsewhere: say where it ran and keep the note. Nothing starts, so no
