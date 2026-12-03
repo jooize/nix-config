@@ -1,9 +1,12 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
+  cfg = config.commandRestore;
+
   commandRestore = pkgs.writeShellApplication {
     name = "command-restore";
-    # jq reads claude-hardening's per-surface session record (the Claude rule).
-    runtimeInputs = [ pkgs.jq ];
+    # jq reads a resume helper's answer; sha256sum (coreutils) names the
+    # approval files.
+    runtimeInputs = [ pkgs.jq pkgs.coreutils ];
     text = lib.removePrefix "#!/usr/bin/env bash\n"
       (builtins.readFile ./command-restore/command-restore.bash);
   };
@@ -14,18 +17,48 @@ let
   # so sudo shows this same path. systemPackages below puts it there.
   bin = "/run/current-system/sw/bin/command-restore";
 
-  # A command is noted only when it is made of plain words (command-restore's
-  # word_re, joined by spaces), so it means the same thing when it runs again.
-  # Checked in the shell first, so other commands cost no extra process.
-  word = "[A-Za-z0-9_./=:,@+%-]+";
-  lineRe = "^${word}( +${word})*$";
-  # A claude line goes to `note` whole, quotes and all: note drops its
-  # session flags and their argument (`--resume "fable designs"`) and its
-  # prompt (`'fix the build'`), and then applies the same plain-word rule.
-  claudeRe = "^([^ ]*/)?claude( |$)";
+  # An approval file: the folder, then one word per line, each line ending in
+  # a newline; named by the SHA-256 of that content (command-restore's
+  # format, see its header).
+  approvalText = a: lib.concatMapStrings (s: s + "\n") ([ a.folder ] ++ a.command);
+  approvalEntries = user: approvals: map
+    (a: lib.nameValuePair
+      "command-restore/approvals/${user}/${builtins.hashString "sha256" (approvalText a)}"
+      { text = approvalText a; })
+    approvals;
 in
 {
   options.commandRestore = {
+    resumeHelpers = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = { claude = "/etc/profiles/per-user/alice/bin/claude-continue"; };
+      description = ''
+        Resume helpers, by program name: an absolute path to a root-owned
+        program that answers `--restore-args -- ARG...` (command-restore's
+        header). Each becomes the symlink /etc/command-restore/helpers.d/NAME.
+      '';
+    };
+    approvals = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.listOf (lib.types.submodule {
+        options = {
+          folder = lib.mkOption {
+            type = lib.types.strMatching "/[^\n\t]*";
+            description = "The absolute folder the command runs in.";
+          };
+          command = lib.mkOption {
+            type = lib.types.nonEmptyListOf (lib.types.strMatching "[ -~]*");
+            description = "The program, then its arguments, one per element (printable ASCII).";
+          };
+        };
+      }));
+      default = { };
+      description = ''
+        Declared approvals, by user: each starts on its own in its folder when
+        the tab comes back. Installed beside the runtime ones that
+        `sudo command-restore approve` writes.
+      '';
+    };
     fishInit = lib.mkOption {
       type = lib.types.lines;
       readOnly = true;
@@ -39,34 +72,38 @@ in
   };
 
   config = {
+    # A helper's name names a file in helpers.d: one plain word (command-
+    # restore's plain_re), not an option, not hidden, no /.
+    assertions = [{
+      assertion = lib.all (n: builtins.match "[A-Za-z0-9_:,@+%][A-Za-z0-9_./=:,@+%-]*" n != null
+        && builtins.match ".*/.*" n == null) (lib.attrNames cfg.resumeHelpers)
+        && lib.all (p: lib.hasPrefix "/" p) (lib.attrValues cfg.resumeHelpers);
+      message = "commandRestore.resumeHelpers: each name must be a plain program name without /, each value an absolute path.";
+    }];
+
     # `command-restore` on PATH starts the noted command by hand and lists or
-    # changes your approvals (root-owned, /var/db/command-restore/approved/<user>).
+    # changes your approvals (root-owned, /var/db/command-restore/approvals/<user>/).
     environment.systemPackages = [ commandRestore ];
 
-    # Declared approvals, one file per user, read beside that user's runtime
-    # list. Same format, so bootstrapping is
-    # `cp /var/db/command-restore/approved/<user> command-restore/approved/`.
-    # No folder or no file, no /etc entry.
-    environment.etc = lib.mapAttrs'
-      (user: _: lib.nameValuePair "command-restore/approved/${user}" {
-        source = ./command-restore/approved + "/${user}";
-      })
-      (lib.filterAttrs (_: type: type == "regular")
-        (lib.optionalAttrs (builtins.pathExists ./command-restore/approved)
-          (builtins.readDir ./command-restore/approved)));
+    environment.etc =
+      lib.mapAttrs'
+        (name: path: lib.nameValuePair "command-restore/helpers.d/${name}" { source = path; })
+        cfg.resumeHelpers
+      // lib.listToAttrs (lib.concatLists (lib.mapAttrsToList approvalEntries cfg.approvals));
 
     # Note each command while it runs in a Ghostty tab or split, so the next
     # shell there can start it again when a Ghostty quit or a restart cut it
     # off. A command that returns with the terminal still there clears it.
+    # Every one-line command whose first word is a program from PATH goes to
+    # `note`, which alone decides which lines it can keep (its header): a
+    # builtin or a function (cd, a wrapper) would come back as some other
+    # program of that name, and a multi-line buffer is never one command.
     commandRestore.fishInit = ''
       if status is-interactive; and set -q GHOSTTY_SURFACE_ID
-          # One line only (collect keeps a multi-line buffer whole, so the
-          # match refuses it), and only a program from PATH: a builtin or a
-          # function (cd, a wrapper) would come back as some other program of
-          # that name.
           function __command_restore_note --on-event fish_preexec
+              # collect keeps a multi-line buffer whole, so the match sees it.
               set -l line (string trim -- $argv[1] | string collect)
-              if string match -qr -- '${lineRe}' "$line"; or string match -qr -- '${claudeRe}' "$line"
+              if test -n "$line"; and not string match -qr -- '\n' "$line"
                   and test "$(type -t -- (string split -f1 ' ' -- $line) 2>/dev/null)" = file
                   set -g __command_restore_noted
                   ${bin} note "$line"
@@ -94,12 +131,7 @@ in
         autoload -Uz add-zsh-hook
         zmodload zsh/parameter
         _command_restore_note() {
-          # Spaces only around and between the words, so splitting on IFS
-          # below yields exactly those words; the match refuses a multi-line
-          # buffer. Only a program from PATH: an alias, function, builtin or
-          # reserved word (cd, a wrapper) would come back as some other
-          # program of that name.
-          [[ $1 =~ '^ *${word}( +${word})* *$' || $1 =~ '^ *([^ ]*/)?claude( |$)' ]] || return 0
+          [[ -n ''${1//[[:space:]]/} && $1 != *$'\n'* ]] || return 0
           local -a w=(''${=1})
           (( ''${+aliases[$w[1]]} || ''${+functions[$w[1]]} \
              || ''${+builtins[$w[1]]} || ''${+reswords[$w[1]]} )) && return 0
