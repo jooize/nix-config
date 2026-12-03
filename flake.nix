@@ -77,6 +77,10 @@
             # direnv trust: the gate the fish and zsh inits install runs
             # `pinned verify` on the nearest .envrc, by the same store path.
             direnvTrust.pinnedPackage = config.security.pinned.package;
+            # Tab restore: a noted `claude` line resumes the tab's own
+            # session. claude-hardening installs claude-continue in this
+            # user's root-owned profile; this path survives updates.
+            commandRestore.resumeHelpers.claude = "/etc/profiles/per-user/jooize/bin/claude-continue";
           })
           ({ pkgs, lib, ... }: {
             system.stateVersion = 5;
