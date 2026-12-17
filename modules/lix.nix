@@ -23,9 +23,11 @@
   # directory, is removed; the owner/flags/xattr/mount denies stay. Cost: a
   # build can now change its own build directory's mode, e.g. open it to
   # other local users while it runs, which a hostile build can already
-  # approximate through the shared /tmp. Unfixed upstream as of Lix 2.95.3
-  # and main. `patches` fails the build loudly if a Lix update moves or
-  # rewrites the rule: then check upstream and drop this override.
+  # approximate through the shared /tmp. Unfixed upstream as of Lix 2.95.4
+  # (checked 2026-12-17: the profile moved from libstore/build/ to
+  # libstore/platform/, the rule is unchanged). `patches` fails the build
+  # loudly if a Lix update moves or rewrites the rule: then check upstream
+  # and drop this override.
   nix.package = pkgs.lix.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [ ./lix/sandbox-no-enotsup.patch ];
   });

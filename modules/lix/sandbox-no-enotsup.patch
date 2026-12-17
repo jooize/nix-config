@@ -1,5 +1,5 @@
---- a/lix/libstore/build/sandbox-defaults.sb
-+++ b/lix/libstore/build/sandbox-defaults.sb
+--- a/lix/libstore/platform/sandbox-defaults.sb
++++ b/lix/libstore/platform/sandbox-defaults.sb
 @@ -30,15 +30,11 @@
  (deny file-write-owner file-write-flags file-write-xattr file-write-mount
        file-write-unmount
