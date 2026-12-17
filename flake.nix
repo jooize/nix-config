@@ -85,12 +85,13 @@
           ({ pkgs, lib, ... }: {
             system.stateVersion = 5;
             nixpkgs.hostPlatform = "aarch64-darwin";
-            # vm lane (claude-vm) needs tart (unfree FSL) + packer (unfree BUSL);
-            # softnet is AGPL (free). 1password-cli is the op binary (1Password
-            # EULA; modules/one-password.nix). Admit ONLY these by name -
+            # vm lane (claude-vm) needs tart and softnet (both unfree
+            # FSL-1.1-ALv2; softnet since 0.20.0) + packer (unfree BUSL).
+            # 1password-cli is the op binary (1Password EULA;
+            # modules/one-password.nix). Admit ONLY these by name -
             # everything else stays gated.
             nixpkgs.config.allowUnfreePredicate = pkg:
-              builtins.elem (lib.getName pkg) [ "tart" "packer" "1password-cli" ];
+              builtins.elem (lib.getName pkg) [ "tart" "softnet" "packer" "1password-cli" ];
           })
           {
             # Declared identity. networking.hostName is deliberately left unset:
